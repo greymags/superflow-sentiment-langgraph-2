@@ -51,23 +51,42 @@ class FlowState(TypedDict, total=False):
 
 
 # ---------------------------------------------------------------------------
-# LLM instances
-# Each lyzr.llm node carries its own model/temperature/maxTokens settings.
+# Shared utilities
+# Each lyzr.llm node builds a ChatOpenAI instance and runs the same
+# system/human message pattern, so both are factored out here.
 # ---------------------------------------------------------------------------
 
+# Default model shared by every lyzr.llm node.
+_DEFAULT_MODEL = "gpt-4o-mini"
+
+
+def make_llm(temperature: float, max_tokens: int, model: str = _DEFAULT_MODEL) -> ChatOpenAI:
+    """Build a ChatOpenAI instance for a lyzr.llm node.
+
+    Each SuperFlow lyzr.llm node carries its own model/temperature/maxTokens
+    settings; this centralises their construction.
+    """
+    return ChatOpenAI(model=model, temperature=temperature, max_tokens=max_tokens)
+
+
+def run_llm(llm: ChatOpenAI, system_prompt: str, user_content: str) -> str:
+    """Invoke ``llm`` with a system + human message and return stripped text.
+
+    Mirrors the lyzr.llm node contract: a fixed systemPrompt plus the resolved
+    prompt template as the human turn, emitting the trimmed response content.
+    """
+    response = llm.invoke([
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_content),
+    ])
+    return response.content.strip()
+
+
 # Summarizer LLM  (gpt-4o-mini, temp=0.2, max_tokens=256)
-_summarizer_llm = ChatOpenAI(
-    model="gpt-4o-mini",
-    temperature=0.2,
-    max_tokens=256,
-)
+_summarizer_llm = make_llm(temperature=0.2, max_tokens=256)
 
 # Drafter LLM  (gpt-4o-mini, temp=0.4, max_tokens=1024)
-_drafter_llm = ChatOpenAI(
-    model="gpt-4o-mini",
-    temperature=0.4,
-    max_tokens=1024,
-)
+_drafter_llm = make_llm(temperature=0.4, max_tokens=1024)
 
 
 # ---------------------------------------------------------------------------
@@ -84,16 +103,17 @@ def summarizer_node(state: FlowState) -> dict:
     # {{ $json.chatInput }} — the trigger is the direct parent, so $json == input
     email_text: str = state["input"]["chatInput"]
 
-    response = _summarizer_llm.invoke([
-        SystemMessage(content=(
+    output = run_llm(
+        _summarizer_llm,
+        system_prompt=(
             "Summarize the incoming email in 1–2 concise sentences. "
             "Capture the sender's intent and any actions requested. "
             "Output the summary only — no preamble."
-        )),
-        HumanMessage(content=email_text),
-    ])
+        ),
+        user_content=email_text,
+    )
 
-    return {"summarizer": {"output": response.content.strip()}}
+    return {"summarizer": {"output": output}}
 
 
 # ---------------------------------------------------------------------------
@@ -117,16 +137,17 @@ def drafter_node(state: FlowState) -> dict:
         f"Summary:\n{summary}"
     )
 
-    response = _drafter_llm.invoke([
-        SystemMessage(content=(
+    output = run_llm(
+        _drafter_llm,
+        system_prompt=(
             "You draft a friendly, professional reply to the original email. "
             "Use the summary as context. 3–5 sentences. Match the sender's tone. "
             "Output ONLY the reply text — no preamble, no quotes."
-        )),
-        HumanMessage(content=prompt),
-    ])
+        ),
+        user_content=prompt,
+    )
 
-    return {"drafter": {"output": response.content.strip()}}
+    return {"drafter": {"output": output}}
 
 
 # ---------------------------------------------------------------------------
