@@ -1,0 +1,8 @@
+# Runtime deps
+langgraph
+langchain-openai
+langchain-core
+
+# Test deps
+pytest
+pytest-cov
